@@ -1,3 +1,5 @@
 .venv/
 *.csv
 *.xlsx
+!sample_data.xlsx
+~$*

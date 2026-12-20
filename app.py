@@ -18,6 +18,10 @@ def clean(df):
         text = df[col].dropna().astype(str)
         if words(col) & {"id", "code", "phone", "zip", "pin"} or text.str.match(r"0\d").any():
             continue
+        if text.nunique() > text.str.lower().nunique():
+            common = text.groupby(text.str.lower()).agg(lambda s: s.value_counts().index[0])
+            df[col] = df[col].map(lambda x: common[x.lower()] if isinstance(x, str) else x)
+            log.append(f"Merged text that differed only by capital letters in '{col}'")
         nums = pd.to_numeric(text.str.replace(r"[,₹$€£\s]", "", regex=True), errors="coerce")
         if len(text) and nums.notna().all():
             df[col] = nums
@@ -43,19 +47,32 @@ def detect_role(s):
         return "category"
     return "text"
 
+# ---------- Load data ----------
 file = st.file_uploader("Upload a dataset", type=["csv", "xlsx"])
-if not file:
+if st.button("Try sample data"):
+    st.session_state["sample"] = True
+if file:
+    st.session_state["sample"] = False
+if not file and not st.session_state.get("sample"):
     st.stop()
 
-if file.name.lower().endswith(".xlsx"):
-    raw = pd.read_excel(file)
+source = file if file else "sample_data.xlsx"
+name = file.name if file else "sample_data.xlsx"
+
+if name.lower().endswith(".xlsx"):
+    sheets = pd.read_excel(source, sheet_name=None)
+    names = list(sheets)
+    biggest = max(names, key=lambda n: len(sheets[n]))
+    sheet = st.selectbox("Sheet", names, index=names.index(biggest))
+    raw = sheets[sheet]
 else:
     try:
-        raw = pd.read_csv(file)
+        raw = pd.read_csv(source)
     except UnicodeDecodeError:
         file.seek(0)
         raw = pd.read_csv(file, encoding="latin-1")
 
+# ---------- Clean ----------
 df, log = clean(raw)
 
 st.subheader("Cleaning report")
@@ -66,6 +83,7 @@ st.dataframe(df.head())
 st.write("Missing values")
 st.dataframe(df.isna().sum().rename("missing"))
 
+# ---------- Column roles ----------
 options = ["number", "category", "date", "id", "text"]
 roles = {}
 with st.sidebar:
@@ -82,6 +100,7 @@ for col in by_role["date"]:
 for col in by_role["number"]:
     df[col] = pd.to_numeric(df[col], errors="coerce")
 
+# ---------- Filters ----------
 with st.sidebar:
     st.header("Filters")
     for col in by_role["category"]:
@@ -93,6 +112,7 @@ if df.empty:
     st.warning("No data matches these filters.")
     st.stop()
 
+# ---------- Dashboard ----------
 st.subheader("Dashboard")
 st.metric("Total rows", f"{len(df):,}")
 if not by_role["number"]:
@@ -110,6 +130,28 @@ if by_role["number"]:
     b.metric("Highest", f"{df[metric].max():,.2f}")
     c.metric("Lowest", f"{df[metric].min():,.2f}")
     st.caption(f"Formula: {how}({metric}) over the filtered rows. Blank values are skipped.")
+
+    with st.expander("Outlier check (IQR method)"):
+        rows = []
+        for col in by_role["number"]:
+            q1, q3 = df[col].quantile([0.25, 0.75])
+            iqr = q3 - q1
+            low, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+            rows.append({
+                "column": col,
+                "outliers": int(((df[col] < low) | (df[col] > high)).sum()),
+                "lower limit": round(low, 2),
+                "upper limit": round(high, 2),
+            })
+        st.dataframe(pd.DataFrame(rows))
+
+        q1, q3 = df[metric].quantile([0.25, 0.75])
+        iqr = q3 - q1
+        flagged = df[(df[metric] < q1 - 1.5 * iqr) | (df[metric] > q3 + 1.5 * iqr)]
+        st.write(f"Largest flagged rows for {metric} ({len(flagged)} in total):")
+        st.dataframe(flagged.sort_values(metric, ascending=False).head(10))
+        st.caption("A value is flagged if it lies more than 1.5 × IQR beyond Q1 or Q3. "
+                   "Flagged rows are kept in the totals, so check them before deciding what to do.")
 
     st.plotly_chart(px.histogram(df, x=metric, title=f"Distribution of {metric}"))
 
