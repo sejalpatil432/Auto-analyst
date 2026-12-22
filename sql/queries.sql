@@ -57,3 +57,10 @@ SELECT order_id, region, category, ROUND(sales) AS sales
 FROM sales
 WHERE sales > 5 * (SELECT AVG(sales) FROM sales)
 ORDER BY sales DESC;
+
+-- Q8 Top 5 customers by total sales
+SELECT customer_name, COUNT(*) AS orders, ROUND(SUM(sales)) AS sales
+FROM sales
+GROUP BY customer_name
+ORDER BY sales DESC
+LIMIT 5;
