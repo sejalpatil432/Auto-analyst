@@ -241,11 +241,12 @@ def category_insight(data, col, metric, how, num_cols):
     for key, (bases, label) in RATIO_BASES.items():
         if key in words(metric):
             comp = next((c for c in num_cols if c != metric and words(c) & bases), None)
-            if comp and data[comp].sum():
-                gp = data.groupby(col)[metric].sum()
-                gs = data.groupby(col)[comp].sum().replace(0, float("nan"))
+            valid = data.dropna(subset=[metric, comp]) if comp else None
+            if comp and valid[comp].sum():
+                gp = valid.groupby(col)[metric].sum()
+                gs = valid.groupby(col)[comp].sum().replace(0, float("nan"))
                 ratio_by = (gp / gs).dropna()
-                overall = data[metric].sum() / data[comp].sum()
+                overall = valid[metric].sum() / valid[comp].sum()
                 show_pct = abs(overall) <= 1
                 f = (lambda r: f"{r:.1%}") if show_pct else (lambda r: f"{r:,.2f}")
                 spread = ratio_by.max() - ratio_by.min()
